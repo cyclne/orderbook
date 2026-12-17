@@ -1,16 +1,9 @@
-#include <cassert>
-#include <cstddef>
-#include <cstdint>
-#include <functional>
 #include <iostream>
-#include <iterator>
 #include <list>
-#include <map>
 #include <optional>
 #include <string>
-#include <unordered_map>
-#include <utility>
 #include "order_book.hpp"
+#include "naive_book.hpp"
 
 #define CHECK(cond)                                                        \
 do {                                                                   \
@@ -133,10 +126,62 @@ void demo() {
     book.print(std::cout);
 }
 
+bool sameState(const OrderBook& real, const NaiveBook& naive) {
+    if (real.orderCount() != naive.orderCount()) return false;
+    if (real.bestBid() != naive.bestBid()) return false;
+    if (real.bestAsk() != naive.bestAsk()) return false;
+    for (Price p = 95; p <= 110; ++p) {
+        for (Side s : {Side::Buy, Side::Sell}) {
+            if (real.frontOrder(s, p) != naive.frontOrder(s, p)) return false;
+        }
+    }
+    return true;
+}
+
+bool sameAdd(OrderBook& real, NaiveBook& naive, const Order& o) {
+    const bool a = real.addLimit(o);
+    const bool b = naive.addLimit(o);
+    return a == b && sameState(real, naive);
+}
+
+bool runNaiveChecks() {
+    OrderBook real;
+    NaiveBook naive;
+
+    const Order orders[] = {
+        {1, Side::Buy, 100, 10},
+        {2, Side::Sell, 105, 8},
+        {3, Side::Buy, 99, 5},
+        {4, Side::Sell, 104, 6},
+        {5, Side::Buy, 104, 4},   // crosses ask 104: rejected in v0
+        {6, Side::Sell, 100, 3},  // crosses bid 100: rejected in v0
+    };
+    for (const Order& o : orders) {
+        CHECK(sameAdd(real, naive, o));
+    }
+
+    CHECK(real.cancel(3) == naive.cancel(3));
+    CHECK(sameState(real, naive));
+
+    // Order id 7 is a market order: v0 has no market orders; skip until module 3.
+    const Order tail[] = {
+        {8, Side::Sell, 100, 8},  // crosses bid 100: rejected
+        {9, Side::Buy, 105, 1},   // crosses ask 104: rejected
+    };
+    for (const Order& o : tail) {
+        CHECK(sameAdd(real, naive, o));
+    }
+
+    CHECK(real.bestBid() == 100);
+    CHECK(real.bestAsk() == 104);
+    CHECK(real.orderCount() == 3);
+    return true;
+}
+
 
 
 int main() {
-    if (!runTests()) return 1;
+    if (!runTests() || !runNaiveChecks()) return 1;
     std::cout << "all tests passed\n\n";
     demo();
 }

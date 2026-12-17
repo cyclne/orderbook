@@ -1,3 +1,4 @@
+#pragma once
 #include <cassert>
 #include <functional>
 #include <iostream>
@@ -9,9 +10,6 @@
 #include <unordered_map>
 #include <utility>
 
-#ifndef ORDER_BOOK_ORDER_BOOK_HPP
-#define ORDER_BOOK_ORDER_BOOK_HPP
-#pragma once
 
 using OrderId = std::uint64_t;
 using Price = std::int64_t;
@@ -138,5 +136,3 @@ public:
 
 
 };
-
-#endif //ORDER_BOOK_ORDER_BOOK_HPP

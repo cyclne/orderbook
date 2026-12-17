@@ -1,12 +1,7 @@
+#pragma once
 #include <iostream>
 #include <optional>
-#include <limits>
 #include <vector>
-
-
-#ifndef ORDER_BOOK_NAIVE_BOOK_HPP
-#define ORDER_BOOK_NAIVE_BOOK_HPP
-
 #include "order_book.hpp"
 
 class NaiveBook {
@@ -53,5 +48,3 @@ public:
 private:
     std::vector<Order> orders_;   // insertion order = time priority
 };
-
-#endif //ORDER_BOOK_NAIVE_BOOK_HPP
