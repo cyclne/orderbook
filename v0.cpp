@@ -2,6 +2,7 @@
 #include <list>
 #include <optional>
 #include <string>
+#include <random>
 #include "order_book.hpp"
 #include "naive_book.hpp"
 
@@ -178,10 +179,62 @@ bool runNaiveChecks() {
     return true;
 }
 
+bool runDifferentialTest() {
+    const unsigned seed = 42;
+    const int steps = 1000;
+    std::mt19937 rng(seed);
+
+    OrderBook real;
+    NaiveBook naive;
+
+    for (int step = 0; step < steps; ++step) {
+        const bool isAdd = (rng() % 100) < 60;
+
+        if (isAdd) {
+            const OrderId id = static_cast<OrderId>(1 + rng() % 200);
+            const Side side = (rng() % 2 == 0) ? Side::Buy : Side::Sell;
+            const Price price = static_cast<Price>(95 + rng() % 16);
+            const Quantity qty = static_cast<Quantity>(rng() % 11);
+            const Order o{id, side, price, qty};
+
+            const bool a = real.addLimit(o);
+            const bool b = naive.addLimit(o);
+            if (a != b) {
+                std::cerr << "add result mismatch seed=" << seed
+                          << " step=" << step << " id=" << id
+                          << " side=" << (side == Side::Buy ? "Buy" : "Sell")
+                          << " price=" << price << " qty=" << qty
+                          << " real=" << a << " naive=" << b << "\n";
+                return false;
+            }
+        } else {
+            const OrderId id = static_cast<OrderId>(1 + rng() % 220);
+            const bool a = real.cancel(id);
+            const bool b = naive.cancel(id);
+            if (a != b) {
+                std::cerr << "cancel result mismatch seed=" << seed
+                          << " step=" << step << " id=" << id
+                          << " real=" << a << " naive=" << b << "\n";
+                return false;
+            }
+        }
+
+        if (!sameState(real, naive)) {
+            std::cerr << "state mismatch seed=" << seed
+                      << " step=" << step << "\n";
+            return false;
+        }
+    }
+
+    std::cout << "differential test passed: " << steps
+              << " ops, seed " << seed << "\n";
+    return true;
+}
+
 
 
 int main() {
-    if (!runTests() || !runNaiveChecks()) return 1;
+    if (!runTests() || !runNaiveChecks() || !runDifferentialTest()) return 1;
     std::cout << "all tests passed\n\n";
     demo();
 }
