@@ -9,6 +9,8 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <cstdint>
+#include <cstddef>
 
 
 using OrderId = std::uint64_t;
@@ -132,6 +134,44 @@ public:
         }
         lookup_.erase(found);
         return true;
+    }
+
+    bool debugCheck() const {
+        if (!bids_.empty() && !asks_.empty() &&
+            !(bids_.begin()->first < asks_.begin()->first)) return false;
+
+        std::size_t resting = 0;
+        for (const auto& [price, level] : bids_) {
+            if (level.orders.empty()) return false;
+            Quantity sum = 0;
+            for (const auto& o : level.orders) {
+                if (o.quantity == 0) return false;
+                if (o.side != Side::Buy || o.price != price) return false;
+                auto it = lookup_.find(o.id);
+                if (it == lookup_.end()) return false;
+                if (it->second.side != Side::Buy || it->second.price != price) return false;
+                if (it->second.it->id != o.id) return false;
+                sum += o.quantity;
+            }
+            if (sum != level.totalQuantity) return false;
+            resting += level.orders.size();
+        }
+        for (const auto& [price, level] : asks_) {
+            if (level.orders.empty()) return false;
+            Quantity sum = 0;
+            for (const auto& o : level.orders) {
+                if (o.quantity == 0) return false;
+                if (o.side != Side::Sell || o.price != price) return false;
+                auto it = lookup_.find(o.id);
+                if (it == lookup_.end()) return false;
+                if (it->second.side != Side::Sell || it->second.price != price) return false;
+                if (it->second.it->id != o.id) return false;
+                sum += o.quantity;
+            }
+            if (sum != level.totalQuantity) return false;
+            resting += level.orders.size();
+        }
+        return resting == lookup_.size();
     }
 
 

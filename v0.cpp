@@ -21,6 +21,7 @@ bool runTests() {
         CHECK(!book.bestBid().has_value());
         CHECK(!book.bestAsk().has_value());
         CHECK(book.orderCount() == 0);
+        CHECK(book.debugCheck());
     }
 
     // 2-4. Add both sides; best prices are the inside of the book.
@@ -38,6 +39,8 @@ bool runTests() {
 
         CHECK(book.addLimit({4, Side::Sell, 104, 6}));
         CHECK(book.bestAsk() == 104);  // 104 beats 105
+
+        CHECK(book.debugCheck());
     }
 
     // 5. Crossing limit orders are rejected in v0.
@@ -48,6 +51,7 @@ bool runTests() {
         CHECK(!book.addLimit({3, Side::Buy, 105, 1}));   // would cross
         CHECK(!book.addLimit({4, Side::Sell, 100, 1}));  // would cross
         CHECK(book.orderCount() == 2);
+        CHECK(book.debugCheck());
     }
     // 6. Duplicate id and zero quantity are rejected.
     {
@@ -56,6 +60,7 @@ bool runTests() {
         CHECK(!book.addLimit({1, Side::Sell, 105, 5}));  // duplicate id
         CHECK(!book.addLimit({2, Side::Buy, 99, 0}));    // zero quantity
         CHECK(book.orderCount() == 1);
+        CHECK(book.debugCheck());
     }
 
     // 7. FIFO within a price level.
@@ -68,6 +73,7 @@ bool runTests() {
         CHECK(book.cancel(1));
         CHECK(book.frontOrder(Side::Buy, 100) == 2);
         CHECK(book.bestBid() == 100);
+        CHECK(book.debugCheck());
     }
 
     // 8. Cancel the last order at a level: the level disappears.
@@ -80,6 +86,7 @@ bool runTests() {
         CHECK(book.cancel(2));
         CHECK(!book.bestBid().has_value());
         CHECK(book.orderCount() == 0);
+        CHECK(book.debugCheck());
     }
 
     // 9. Cancel missing id changes nothing.
@@ -89,6 +96,7 @@ bool runTests() {
         CHECK(!book.cancel(999));
         CHECK(book.orderCount() == 1);
         CHECK(book.bestBid() == 100);
+        CHECK(book.debugCheck());
     }
 
     // 10. Cancel the middle of three orders preserves FIFO.
@@ -103,7 +111,9 @@ bool runTests() {
         CHECK(book.cancel(1));
         CHECK(book.frontOrder(Side::Buy, 100) == 3);
         CHECK(book.bestBid() == 100);
+        CHECK(book.debugCheck());
     }
+
     return true;
 }
 
@@ -159,9 +169,11 @@ bool runNaiveChecks() {
     };
     for (const Order& o : orders) {
         CHECK(sameAdd(real, naive, o));
+        CHECK(real.debugCheck());
     }
 
     CHECK(real.cancel(3) == naive.cancel(3));
+    CHECK(real.debugCheck());
     CHECK(sameState(real, naive));
 
     // Order id 7 is a market order: v0 has no market orders; skip until module 3.
@@ -171,6 +183,7 @@ bool runNaiveChecks() {
     };
     for (const Order& o : tail) {
         CHECK(sameAdd(real, naive, o));
+        CHECK(real.debugCheck());
     }
 
     CHECK(real.bestBid() == 100);
@@ -219,6 +232,12 @@ bool runDifferentialTest() {
             }
         }
 
+        if (!real.debugCheck()) {
+            std::cerr << "invariant failure seed=" << seed
+                      << " step=" << step << "\n";
+            return false;
+        }
+
         if (!sameState(real, naive)) {
             std::cerr << "state mismatch seed=" << seed
                       << " step=" << step << "\n";
@@ -230,8 +249,6 @@ bool runDifferentialTest() {
               << " ops, seed " << seed << "\n";
     return true;
 }
-
-
 
 int main() {
     if (!runTests() || !runNaiveChecks() || !runDifferentialTest()) return 1;
