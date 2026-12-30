@@ -11,11 +11,14 @@
 #include <utility>
 #include <cstdint>
 #include <cstddef>
+#include <vector>
+#include <algorithm>
 
 
 using OrderId = std::uint64_t;
 using Price = std::int64_t;
 using Quantity = std::uint64_t;
+using TradeId = std::uint64_t;
 
 enum class Side {
     Buy, Sell
@@ -26,7 +29,28 @@ struct Order {
     Side side{};
     Price price{};
     Quantity quantity{};
+    Quantity filled{};
+    Quantity remaining() const {
+        return quantity - filled;
+    }
 };
+
+struct Trade {
+    TradeId id{};
+    OrderId incomingOrderId{};
+    OrderId restingOrderId{};
+    Price price{};
+    Quantity quantity{};
+};
+
+inline bool operator==(const Trade& a, const Trade& b) {
+    return a.id == b.id &&
+           a.incomingOrderId == b.incomingOrderId &&
+           a.restingOrderId == b.restingOrderId &&
+           a.price == b.price &&
+           a.quantity == b.quantity;
+}
+
 
 struct PriceLevel {
     Quantity totalQuantity{};
@@ -44,8 +68,13 @@ private:
     std::map<Price, PriceLevel, std::greater<>> bids_;
     std::map<Price, PriceLevel, std::less<>> asks_;
     std::unordered_map<OrderId, OrderLocation> lookup_;
+    std::vector<Trade> trades_;
+    TradeId nextTradeId_{1};
+
 
 public:
+
+    const std::vector<Trade>& trades() const { return trades_; }
 
     std::optional<Price> bestBid() const {
         if (bids_.empty()) return std::nullopt;
@@ -73,13 +102,13 @@ public:
         out << "ASKS (best first)\n";
         for (const auto& [price, level] : asks_) {
             out << "  " << price << " x " << level.totalQuantity << "  [";
-            for (const auto& o : level.orders) out << " #" << o.id << ":" << o.quantity;
+            for (const auto& o : level.orders) out << " #" << o.id << ":" << o.remaining();
             out << " ]\n";
         }
         out << "BIDS (best first)\n";
         for (const auto& [price, level] : bids_) {
             out << "  " << price << " x " << level.totalQuantity << "  [";
-            for (const auto& o : level.orders) out << " #" << o.id << ":" << o.quantity;
+            for (const auto& o : level.orders) out << " #" << o.id << ":" << o.remaining();
             out << " ]\n";
         }
     }
@@ -87,28 +116,56 @@ public:
 
 
     bool addLimit(const Order& order) {
-        auto [id, side, price, quantity] = order;
-        if (quantity == 0) return false;
+        auto [id, side, price, quantity, filled] = order;
+        if (filled > quantity || order.remaining() == 0) return false;
         if (lookup_.count(id) != 0) return false;
-        if (side == Side::Buy && !asks_.empty() and price >= asks_.begin()->first) return false;
-        if (side == Side::Sell && !bids_.empty() and price <= bids_.begin()->first) return false;
 
-        auto it = std::list<Order>::iterator{};
-        if (side == Side::Buy) {
-            bids_[price].orders.push_back(order);
-            bids_[price].totalQuantity += quantity;
-            it = std::prev(bids_[price].orders.end());
+        Quantity incomingRemaining = order.remaining();
+
+        while (incomingRemaining > 0) {
+            if ((order.side == Side::Buy && asks_.empty()) || (order.side == Side::Sell && bids_.empty())) break;
+            if ((order.side == Side::Buy && order.price < asks_.begin()->first) || (order.side == Side::Sell && order.price > bids_.begin()->first)) break;
+            PriceLevel& opposite = order.side == Side::Buy ? asks_.begin()->second : bids_.begin()->second;
+            auto restingOrder = opposite.orders.begin();
+            Quantity qty = std::min(incomingRemaining, restingOrder->remaining());
+            Trade trade;
+            trade.id = nextTradeId_++;
+            trade.incomingOrderId = order.id;
+            trade.restingOrderId = restingOrder->id;
+            trade.quantity = qty;
+            trade.price = restingOrder->price;
+            trades_.push_back(trade);
+            incomingRemaining -= qty;
+            restingOrder->filled += qty;
+            opposite.totalQuantity -= qty;
+            if (restingOrder->remaining() == 0) {
+                lookup_.erase(restingOrder->id);
+                opposite.orders.erase(restingOrder);
+            }
+            if (opposite.orders.empty()) {
+                order.side == Side::Buy ? asks_.erase(trade.price) : bids_.erase(trade.price);
+            }
         }
-        else {
-            asks_[price].orders.push_back(order);
-            asks_[price].totalQuantity += quantity;
-            it = std::prev(asks_[price].orders.end());
+        if (incomingRemaining > 0) {
+            auto it = std::list<Order>::iterator{};
+            Order resting = order;
+            resting.filled = resting.quantity - incomingRemaining;
+            if (side == Side::Buy) {
+                bids_[price].orders.push_back(resting);
+                bids_[price].totalQuantity += incomingRemaining;
+                it = std::prev(bids_[price].orders.end());
+            }
+            else {
+                asks_[price].orders.push_back(resting);
+                asks_[price].totalQuantity += incomingRemaining;
+                it = std::prev(asks_[price].orders.end());
+            }
+            OrderLocation orderLocation;
+            orderLocation.it = it;
+            orderLocation.price = price;
+            orderLocation.side = side;
+            lookup_[id] = orderLocation;
         }
-        OrderLocation orderLocation;
-        orderLocation.it = it;
-        orderLocation.price = price;
-        orderLocation.side = side;
-        lookup_[id] = orderLocation;
         return true;
 
     }
@@ -121,14 +178,14 @@ public:
             const auto it = bids_.find(loc.price);
             assert(it != bids_.end());
             auto& level = it->second;
-            level.totalQuantity -= loc.it->quantity;
+            level.totalQuantity -= loc.it->remaining();
             level.orders.erase(loc.it);
             if (level.orders.empty()) bids_.erase(loc.price);
         } else {
             const auto it = asks_.find(loc.price);
             assert(it != asks_.end());
             auto& level = it->second;
-            level.totalQuantity -= loc.it->quantity;
+            level.totalQuantity -= loc.it->remaining();
             level.orders.erase(loc.it);
             if (level.orders.empty()) asks_.erase(loc.price);
         }
@@ -145,13 +202,13 @@ public:
             if (level.orders.empty()) return false;
             Quantity sum = 0;
             for (const auto& o : level.orders) {
-                if (o.quantity == 0) return false;
+                if (o.filled > o.quantity || o.remaining() == 0) return false;
                 if (o.side != Side::Buy || o.price != price) return false;
                 auto it = lookup_.find(o.id);
                 if (it == lookup_.end()) return false;
                 if (it->second.side != Side::Buy || it->second.price != price) return false;
                 if (it->second.it->id != o.id) return false;
-                sum += o.quantity;
+                sum += o.remaining();
             }
             if (sum != level.totalQuantity) return false;
             resting += level.orders.size();
@@ -160,13 +217,13 @@ public:
             if (level.orders.empty()) return false;
             Quantity sum = 0;
             for (const auto& o : level.orders) {
-                if (o.quantity == 0) return false;
+                if (o.filled > o.quantity || o.remaining() == 0) return false;
                 if (o.side != Side::Sell || o.price != price) return false;
                 auto it = lookup_.find(o.id);
                 if (it == lookup_.end()) return false;
                 if (it->second.side != Side::Sell || it->second.price != price) return false;
                 if (it->second.it->id != o.id) return false;
-                sum += o.quantity;
+                sum += o.remaining();
             }
             if (sum != level.totalQuantity) return false;
             resting += level.orders.size();

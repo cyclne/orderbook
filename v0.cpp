@@ -3,6 +3,7 @@
 #include <optional>
 #include <string>
 #include <random>
+#include <sstream>
 #include "order_book.hpp"
 #include "naive_book.hpp"
 
@@ -43,14 +44,83 @@ bool runTests() {
         CHECK(book.debugCheck());
     }
 
-    // 5. Crossing limit orders are rejected in v0.
+    // 5a. Crossing buy limit fully fills at the resting price (price improvement).
     {
         OrderBook book;
-        book.addLimit({1, Side::Buy, 100, 10});
-        book.addLimit({2, Side::Sell, 105, 8});
-        CHECK(!book.addLimit({3, Side::Buy, 105, 1}));   // would cross
-        CHECK(!book.addLimit({4, Side::Sell, 100, 1}));  // would cross
-        CHECK(book.orderCount() == 2);
+        CHECK(book.addLimit({1, Side::Sell, 105, 8}));
+        CHECK(book.addLimit({2, Side::Buy, 107, 3}));
+        CHECK(book.trades().size() == 1);
+        CHECK((book.trades()[0] == Trade{1, 2, 1, 105, 3}));
+        CHECK(book.bestAsk() == 105);
+        CHECK(!book.bestBid().has_value());
+        CHECK(book.orderCount() == 1);
+        CHECK(book.debugCheck());
+    }
+
+    // 5b. Partially filled incoming buy rests the remainder at its limit.
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Sell, 104, 2}));
+        CHECK(book.addLimit({2, Side::Buy, 105, 5}));
+        CHECK(book.trades().size() == 1);
+        CHECK((book.trades()[0] == Trade{1, 2, 1, 104, 2}));
+        CHECK(!book.bestAsk().has_value());
+        CHECK(book.bestBid() == 105);
+        CHECK(book.frontOrder(Side::Buy, 105) == 2);
+        CHECK(book.addLimit({3, Side::Sell, 105, 4}));  // only 3 left on bid 2
+        CHECK(book.trades().size() == 2);
+        CHECK((book.trades()[1] == Trade{2, 3, 2, 105, 3}));
+        CHECK(book.bestAsk() == 105);
+        CHECK(!book.bestBid().has_value());
+        CHECK(book.frontOrder(Side::Sell, 105) == 3);
+        CHECK(book.orderCount() == 1);
+        CHECK(book.debugCheck());
+    }
+
+    // 5c. FIFO at one price; partial resting order keeps its remaining quantity.
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Buy, 100, 5}));
+        CHECK(book.addLimit({2, Side::Buy, 100, 4}));
+        CHECK(book.addLimit({3, Side::Sell, 100, 6}));
+        CHECK(book.trades().size() == 2);
+        CHECK((book.trades()[0] == Trade{1, 3, 1, 100, 5}));
+        CHECK((book.trades()[1] == Trade{2, 3, 2, 100, 1}));
+        CHECK(book.orderCount() == 1);
+        CHECK(book.frontOrder(Side::Buy, 100) == 2);
+        CHECK(book.debugCheck());
+        CHECK(book.cancel(2));  // cancels the 3 remaining
+        CHECK(book.orderCount() == 0);
+        CHECK(!book.bestBid().has_value());
+        CHECK(book.debugCheck());
+    }
+
+    // 5d. Incoming order sweeps multiple levels.
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Sell, 104, 2}));
+        CHECK(book.addLimit({2, Side::Sell, 105, 3}));
+        CHECK(book.addLimit({3, Side::Buy, 106, 4}));
+        CHECK(book.trades().size() == 2);
+        CHECK((book.trades()[0] == Trade{1, 3, 1, 104, 2}));
+        CHECK((book.trades()[1] == Trade{2, 3, 2, 105, 2}));
+        CHECK(book.bestAsk() == 105);
+        CHECK(book.frontOrder(Side::Sell, 105) == 2);
+        CHECK(book.orderCount() == 1);
+        CHECK(book.debugCheck());
+    }
+
+    // 5e. Crossing sell fills at the resting bid price, remainder rests at its limit.
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Buy, 100, 2}));
+        CHECK(book.addLimit({2, Side::Sell, 99, 5}));
+        CHECK(book.trades().size() == 1);
+        CHECK((book.trades()[0] == Trade{1, 2, 1, 100, 2}));
+        CHECK(!book.bestBid().has_value());
+        CHECK(book.bestAsk() == 99);
+        CHECK(book.frontOrder(Side::Sell, 99) == 2);
+        CHECK(book.orderCount() == 1);
         CHECK(book.debugCheck());
     }
     // 6. Duplicate id and zero quantity are rejected.
@@ -124,7 +194,7 @@ void demo() {
     (void)book.addLimit({3, Side::Buy, 99, 5});
     (void)book.addLimit({4, Side::Sell, 104, 6});
 
-    // v0 rejects these because matching is not implemented yet.
+    // Crossing limits now match immediately.
     std::cout << "add buy 104 x4: " << (book.addLimit({5, Side::Buy, 104, 4}) ? "accepted" : "rejected") << "\n";
     std::cout << "add sell 100 x3: " << (book.addLimit({6, Side::Sell, 100, 3}) ? "accepted" : "rejected") << "\n";
 
@@ -138,15 +208,13 @@ void demo() {
 }
 
 bool sameState(const OrderBook& real, const NaiveBook& naive) {
-    if (real.orderCount() != naive.orderCount()) return false;
-    if (real.bestBid() != naive.bestBid()) return false;
-    if (real.bestAsk() != naive.bestAsk()) return false;
-    for (Price p = 95; p <= 110; ++p) {
-        for (Side s : {Side::Buy, Side::Sell}) {
-            if (real.frontOrder(s, p) != naive.frontOrder(s, p)) return false;
-        }
-    }
-    return true;
+    if (real.trades() != naive.trades()) return false;
+
+    std::ostringstream r;
+    std::ostringstream n;
+    real.print(r);
+    naive.print(n);
+    return r.str() == n.str();
 }
 
 bool sameAdd(OrderBook& real, NaiveBook& naive, const Order& o) {
@@ -164,8 +232,8 @@ bool runNaiveChecks() {
         {2, Side::Sell, 105, 8},
         {3, Side::Buy, 99, 5},
         {4, Side::Sell, 104, 6},
-        {5, Side::Buy, 104, 4},   // crosses ask 104: rejected in v0
-        {6, Side::Sell, 100, 3},  // crosses bid 100: rejected in v0
+        {5, Side::Buy, 104, 4},   // / crosses ask 104: matches 4
+        {6, Side::Sell, 100, 3},  // crosses bid 100: matches 3
     };
     for (const Order& o : orders) {
         CHECK(sameAdd(real, naive, o));
@@ -176,19 +244,23 @@ bool runNaiveChecks() {
     CHECK(real.debugCheck());
     CHECK(sameState(real, naive));
 
-    // Order id 7 is a market order: v0 has no market orders; skip until module 3.
+    // Order id 7 is a market order: skip until module 4.
     const Order tail[] = {
-        {8, Side::Sell, 100, 8},  // crosses bid 100: rejected
-        {9, Side::Buy, 105, 1},   // crosses ask 104: rejected
+        {8, Side::Sell, 100, 8},  // trades 7 vs bid 1; remaining 1 rests
+        {9, Side::Buy, 105, 1},   // trades 1 vs resting ask at 100
     };
     for (const Order& o : tail) {
         CHECK(sameAdd(real, naive, o));
         CHECK(real.debugCheck());
     }
 
-    CHECK(real.bestBid() == 100);
+    CHECK(!real.bestBid().has_value());
     CHECK(real.bestAsk() == 104);
-    CHECK(real.orderCount() == 3);
+    CHECK(real.orderCount() == 2);
+    CHECK(real.trades().size() == 4);
+    CHECK(real.frontOrder(Side::Sell, 104) == 4);
+    CHECK(real.frontOrder(Side::Sell, 105) == 2);
+    CHECK(real.debugCheck());
     return true;
 }
 
@@ -244,9 +316,14 @@ bool runDifferentialTest() {
             return false;
         }
     }
-
+    if (real.trades().empty()) {
+        std::cerr << "differential test executed no trades\n";
+        return false;
+    }
     std::cout << "differential test passed: " << steps
-              << " ops, seed " << seed << "\n";
+              << " ops, " << real.trades().size()
+              << " trades, seed " << seed << "\n";
+
     return true;
 }
 
