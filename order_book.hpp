@@ -123,17 +123,17 @@ public:
         Quantity incomingRemaining = order.remaining();
 
         while (incomingRemaining > 0) {
-            if ((order.side == Side::Buy && asks_.empty()) || (order.side == Side::Sell && bids_.empty())) break;
-            if ((order.side == Side::Buy && order.price < asks_.begin()->first) || (order.side == Side::Sell && order.price > bids_.begin()->first)) break;
-            PriceLevel& opposite = order.side == Side::Buy ? asks_.begin()->second : bids_.begin()->second;
-            auto restingOrder = opposite.orders.begin();
+            if ((order.side == Side::Buy && asks_.empty()) || (order.side == Side::Sell && bids_.empty())) break;  // no one to sell and from no one buy
+            if ((order.side == Side::Buy && order.price < asks_.begin()->first) || (order.side == Side::Sell && order.price > bids_.begin()->first)) break; // no crossing
+            PriceLevel& opposite = order.side == Side::Buy ? asks_.begin()->second : bids_.begin()->second;  // map<Price, PriceLevel>
+            auto restingOrder = opposite.orders.begin();  // for whom to sell or from whom to buy
             Quantity qty = std::min(incomingRemaining, restingOrder->remaining());
             Trade trade;
             trade.id = nextTradeId_++;
             trade.incomingOrderId = order.id;
             trade.restingOrderId = restingOrder->id;
             trade.quantity = qty;
-            trade.price = restingOrder->price;
+            trade.price = restingOrder->price;  // seller price for buyer or buyer offer to seller
             trades_.push_back(trade);
             incomingRemaining -= qty;
             restingOrder->filled += qty;
@@ -168,6 +168,35 @@ public:
         }
         return true;
 
+    }
+
+    bool addMarket(OrderId id, Side side, Quantity quantity) {
+        if (quantity == 0 || lookup_.count(id) != 0) return false;
+        Quantity incomingRemaining = quantity;
+        while (incomingRemaining > 0) {
+            if ((side == Side::Buy && asks_.empty()) || (side == Side::Sell && bids_.empty())) break;  // no one to sell and from no one buy
+            PriceLevel& opposite = side == Side::Buy ? asks_.begin()->second : bids_.begin()->second;  // map<Price, PriceLevel>
+            auto restingOrder = opposite.orders.begin();  // for whom to sell or from whom to buy
+            Quantity qty = std::min(incomingRemaining, restingOrder->remaining());
+            Trade trade;
+            trade.id = nextTradeId_++;
+            trade.incomingOrderId = id;
+            trade.restingOrderId = restingOrder->id;
+            trade.quantity = qty;
+            trade.price = restingOrder->price;  // seller price for buyer or buyer offer to seller
+            trades_.push_back(trade);
+            incomingRemaining -= qty;
+            restingOrder->filled += qty;
+            opposite.totalQuantity -= qty;
+            if (restingOrder->remaining() == 0) {
+                lookup_.erase(restingOrder->id);
+                opposite.orders.erase(restingOrder);
+            }
+            if (opposite.orders.empty()) {
+                side == Side::Buy ? asks_.erase(trade.price) : bids_.erase(trade.price);
+            }
+        }
+        return true;
     }
 
     bool cancel(const OrderId& orderId) {
