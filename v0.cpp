@@ -184,6 +184,94 @@ bool runTests() {
         CHECK(book.debugCheck());
     }
 
+    // 11a. Market order on an empty book is accepted but does nothing.
+    {
+        OrderBook book;
+        CHECK(book.addMarket(1, Side::Buy, 10));
+        CHECK(book.trades().empty());
+        CHECK(book.orderCount() == 0);
+        CHECK(!book.bestBid().has_value());
+        CHECK(!book.bestAsk().has_value());
+        CHECK(book.debugCheck());
+    }
+
+    // 11b. Market buy trades at the resting ask price and never rests.
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Buy, 100, 10}));
+        CHECK(book.addLimit({2, Side::Sell, 105, 8}));
+        CHECK(book.addMarket(3, Side::Buy, 5));
+        CHECK(book.trades().size() == 1);
+        CHECK((book.trades()[0] == Trade{1, 3, 2, 105, 5}));
+        CHECK(book.bestAsk() == 105);
+        CHECK(book.frontOrder(Side::Sell, 105) == 2);
+        CHECK(book.orderCount() == 2);  // resting bid 1 and remaining ask 2
+        CHECK(book.debugCheck());
+    }
+
+    // 11c. Market buy walks two ask levels: trace order id 7.
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Buy, 100, 10}));
+        CHECK(book.addLimit({2, Side::Sell, 105, 8}));
+        CHECK(book.addLimit({3, Side::Buy, 99, 5}));
+        CHECK(book.addLimit({4, Side::Sell, 104, 6}));
+        CHECK(book.addLimit({5, Side::Buy, 104, 4}));
+        CHECK(book.addLimit({6, Side::Sell, 100, 3}));
+        CHECK(book.cancel(3));
+        CHECK(book.addMarket(7, Side::Buy, 9));
+        CHECK(book.trades().size() == 4);
+        CHECK((book.trades()[2] == Trade{3, 7, 4, 104, 2}));
+        CHECK((book.trades()[3] == Trade{4, 7, 2, 105, 7}));
+        CHECK(book.bestBid() == 100);
+        CHECK(book.bestAsk() == 105);
+        CHECK(!book.frontOrder(Side::Sell, 104).has_value());
+        CHECK(book.frontOrder(Side::Sell, 105) == 2);
+        CHECK(book.orderCount() == 2);  // bid 1 and remaining ask 2
+        CHECK(book.debugCheck());
+    }
+
+    // 11d. Market buy bigger than the ask side sweeps it all and cancels the rest.
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Sell, 104, 2}));
+        CHECK(book.addLimit({2, Side::Sell, 105, 2}));
+        CHECK(book.addMarket(3, Side::Buy, 10));
+        CHECK(book.trades().size() == 2);
+        CHECK((book.trades()[0] == Trade{1, 3, 1, 104, 2}));
+        CHECK((book.trades()[1] == Trade{2, 3, 2, 105, 2}));
+        CHECK(!book.bestAsk().has_value());
+        CHECK(book.orderCount() == 0);
+        CHECK(book.debugCheck());
+    }
+
+    // 11e. Market sell walks the bid side and never rests.
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Buy, 100, 2}));
+        CHECK(book.addLimit({2, Side::Buy, 99, 5}));
+        CHECK(book.addMarket(3, Side::Sell, 4));
+        CHECK(book.trades().size() == 2);
+        CHECK((book.trades()[0] == Trade{1, 3, 1, 100, 2}));
+        CHECK((book.trades()[1] == Trade{2, 3, 2, 99, 2}));
+        CHECK(book.bestBid() == 99);
+        CHECK(book.frontOrder(Side::Buy, 99) == 2);
+        CHECK(!book.bestAsk().has_value());
+        CHECK(book.orderCount() == 1);
+        CHECK(book.debugCheck());
+    }
+
+    // 11f. Invalid market orders are rejected: zero quantity, duplicate resting id.
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Buy, 100, 10}));
+        CHECK(!book.addMarket(2, Side::Buy, 0));
+        CHECK(!book.addMarket(1, Side::Sell, 5));
+        CHECK(book.trades().empty());
+        CHECK(book.orderCount() == 1);
+        CHECK(book.debugCheck());
+    }
+
     return true;
 }
 
@@ -223,6 +311,12 @@ bool sameAdd(OrderBook& real, NaiveBook& naive, const Order& o) {
     return a == b && sameState(real, naive);
 }
 
+bool sameMarket(OrderBook& real, NaiveBook& naive, OrderId id, Side side, Quantity qty) {
+    const bool a = real.addMarket(id, side, qty);
+    const bool b = naive.addMarket(id, side, qty);
+    return a == b && sameState(real, naive);
+}
+
 bool runNaiveChecks() {
     OrderBook real;
     NaiveBook naive;
@@ -244,7 +338,10 @@ bool runNaiveChecks() {
     CHECK(real.debugCheck());
     CHECK(sameState(real, naive));
 
-    // Order id 7 is a market order: skip until module 4.
+    // Order id 7 is a market buy for 9: takes 2 @104, then 7 @105.
+    CHECK(sameMarket(real, naive, 7, Side::Buy, 9));
+    CHECK(real.debugCheck());
+
     const Order tail[] = {
         {8, Side::Sell, 100, 8},  // trades 7 vs bid 1; remaining 1 rests
         {9, Side::Buy, 105, 1},   // trades 1 vs resting ask at 100
@@ -255,10 +352,12 @@ bool runNaiveChecks() {
     }
 
     CHECK(!real.bestBid().has_value());
-    CHECK(real.bestAsk() == 104);
-    CHECK(real.orderCount() == 2);
-    CHECK(real.trades().size() == 4);
-    CHECK(real.frontOrder(Side::Sell, 104) == 4);
+    CHECK(real.bestAsk() == 105);
+    CHECK(real.orderCount() == 1);
+    CHECK(real.trades().size() == 6);
+    CHECK((real.trades()[2] == Trade{3, 7, 4, 104, 2}));
+    CHECK((real.trades()[3] == Trade{4, 7, 2, 105, 7}));
+    CHECK(!real.frontOrder(Side::Sell, 104).has_value());
     CHECK(real.frontOrder(Side::Sell, 105) == 2);
     CHECK(real.debugCheck());
     return true;
@@ -273,9 +372,9 @@ bool runDifferentialTest() {
     NaiveBook naive;
 
     for (int step = 0; step < steps; ++step) {
-        const bool isAdd = (rng() % 100) < 60;
+        const unsigned op = rng() % 100;
 
-        if (isAdd) {
+        if (op < 50) {  // limit order
             const OrderId id = static_cast<OrderId>(1 + rng() % 200);
             const Side side = (rng() % 2 == 0) ? Side::Buy : Side::Sell;
             const Price price = static_cast<Price>(95 + rng() % 16);
@@ -285,14 +384,29 @@ bool runDifferentialTest() {
             const bool a = real.addLimit(o);
             const bool b = naive.addLimit(o);
             if (a != b) {
-                std::cerr << "add result mismatch seed=" << seed
+                std::cerr << "limit result mismatch seed=" << seed
                           << " step=" << step << " id=" << id
                           << " side=" << (side == Side::Buy ? "Buy" : "Sell")
                           << " price=" << price << " qty=" << qty
                           << " real=" << a << " naive=" << b << "\n";
                 return false;
             }
-        } else {
+        } else if (op < 75) {  // market order
+            const OrderId id = static_cast<OrderId>(1 + rng() % 200);
+            const Side side = (rng() % 2 == 0) ? Side::Buy : Side::Sell;
+            const Quantity qty = static_cast<Quantity>(rng() % 11);
+
+            const bool a = real.addMarket(id, side, qty);
+            const bool b = naive.addMarket(id, side, qty);
+            if (a != b) {
+                std::cerr << "market result mismatch seed=" << seed
+                          << " step=" << step << " id=" << id
+                          << " side=" << (side == Side::Buy ? "Buy" : "Sell")
+                          << " qty=" << qty
+                          << " real=" << a << " naive=" << b << "\n";
+                return false;
+            }
+        } else {  // cancel
             const OrderId id = static_cast<OrderId>(1 + rng() % 220);
             const bool a = real.cancel(id);
             const bool b = naive.cancel(id);
@@ -303,7 +417,6 @@ bool runDifferentialTest() {
                 return false;
             }
         }
-
         if (!real.debugCheck()) {
             std::cerr << "invariant failure seed=" << seed
                       << " step=" << step << "\n";
@@ -316,6 +429,7 @@ bool runDifferentialTest() {
             return false;
         }
     }
+
     if (real.trades().empty()) {
         std::cerr << "differential test executed no trades\n";
         return false;

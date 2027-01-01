@@ -13,9 +13,9 @@ C++17 limit order book and matching engine for a single instrument: price-time-p
 - Reject duplicate ids, zero quantity, invalid `filled`
 - Cancel by id
 - Best bid/ask, order count
+- Market orders: sweep the opposite side at resting prices, never rest, unfilled remainder cancelled
 
 ## Not implemented yet
-- Market orders
 - Replace
 - Depth snapshot
 
@@ -26,6 +26,7 @@ C++17 limit order book and matching engine for a single instrument: price-time-p
 - Invariant checker `debugCheck()` after every operation
 - ASan/UBSan clean
 - GitHub Actions CI: CMake build + test run
+- 20 unit test cases; trace comparison now covers the full 10-order trace including market order id7 (6 trades, 24 qty); randomized test 529 trades, seed 42
 
 ## Build and run
 

@@ -51,6 +51,38 @@ public:
         return true;
     }
 
+    bool addMarket(OrderId id, Side side, Quantity quantity) {
+        if (quantity == 0) return false;
+        for (const Order& o : orders_) if (o.id == id) return false;
+
+        Quantity remaining = quantity;
+        while (remaining > 0) {
+            const std::optional<Price> best =
+                (side == Side::Buy) ? bestAsk() : bestBid();
+            if (!best.has_value()) break;
+
+            // Oldest resting order at the best opposite price.
+            std::size_t idx = orders_.size();
+            for (std::size_t i = 0; i < orders_.size(); ++i) {
+                if (orders_[i].side != side && orders_[i].price == *best) {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx == orders_.size()) break;
+
+            const Quantity qty = std::min(remaining, orders_[idx].remaining());
+            trades_.push_back({nextTradeId_++, id, orders_[idx].id,
+                               orders_[idx].price, qty});
+            remaining -= qty;
+            orders_[idx].filled += qty;
+            if (orders_[idx].remaining() == 0) {
+                orders_.erase(orders_.begin() + static_cast<std::ptrdiff_t>(idx));
+            }
+        }
+        return true;
+    }
+
     bool cancel(OrderId id) {
         for (std::size_t i = 0; i < orders_.size(); ++i) {
             if (orders_[i].id == id) {
