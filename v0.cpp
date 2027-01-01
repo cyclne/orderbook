@@ -272,6 +272,114 @@ bool runTests() {
         CHECK(book.debugCheck());
     }
 
+    // 12a. Replace an unknown ID
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Buy, 100, 10}));
+        CHECK(!book.replace(2, 101, 12));
+        CHECK(book.trades().empty());
+        CHECK(book.orderCount() == 1);
+        CHECK(book.frontOrder(Side::Buy, 100) == 1);
+        CHECK(book.debugCheck());
+    }
+
+    // 12b. Replace with zero quantity
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Buy, 100, 10}));
+        CHECK(!book.replace(1, 101, 0));
+        CHECK(book.trades().empty());
+        CHECK(book.orderCount() == 1);
+        CHECK(book.bestBid() == 100);
+        CHECK(book.frontOrder(Side::Buy, 100) == 1);
+        CHECK(book.debugCheck());
+    }
+
+    // 12c. Replace loses time priority even at the same price with smaller quantity
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Buy, 100, 10}));
+        CHECK(book.addLimit({2, Side::Buy, 100, 5}));
+        CHECK(book.replace(1, 100, 4));
+        CHECK(book.frontOrder(Side::Buy, 100) == 2);
+        CHECK(book.addLimit({3, Side::Sell, 100, 3}));
+        CHECK(book.trades().size() == 1);
+        CHECK(book.trades()[0].incomingOrderId == 3 && book.trades()[0].restingOrderId == 2 && book.trades()[0].price == 100 && book.trades()[0].quantity == 3);
+        CHECK(book.frontOrder(Side::Buy, 100) == 2);
+        CHECK(book.debugCheck());
+    }
+
+    // 12d. Replace moves the order to a new price and removes the old level.
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Buy, 100, 10}));
+        CHECK(book.addLimit({2, Side::Sell, 105, 8}));
+        CHECK(book.replace(1, 101, 10));
+        CHECK(book.trades().empty());
+        CHECK(book.bestBid() == 101);
+        CHECK(book.bestAsk() == 105);
+        CHECK(book.frontOrder(Side::Buy, 100) == std::nullopt);
+        CHECK(book.frontOrder(Side::Buy, 101) == 1);
+        CHECK(book.orderCount() == 2);
+        CHECK(book.debugCheck());
+    }
+
+    // 12e. Crossing replace fully fills and does not rest.
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Buy, 100, 10}));
+        CHECK(book.addLimit({2, Side::Sell, 105, 8}));
+        CHECK(book.replace(1, 105, 4));
+        CHECK(book.trades().size() == 1);
+        CHECK(book.trades()[0].incomingOrderId == 1 && book.trades()[0].restingOrderId == 2 && book.trades()[0].price == 105 && book.trades()[0].quantity == 4);
+        CHECK(book.bestBid() == std::nullopt);
+        CHECK(book.bestAsk() == 105);
+        CHECK(book.frontOrder(Side::Sell, 105) == 2);
+        CHECK(book.orderCount() == 1);
+        CHECK(book.debugCheck());
+    }
+
+    // 12f. Crossing replace with a remainder at the new price.
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Buy, 100, 10}));
+        CHECK(book.addLimit({2, Side::Sell, 105, 8}));
+        CHECK(book.replace(1, 106, 10));
+        CHECK(book.trades().size() == 1);
+        CHECK(book.trades()[0].incomingOrderId == 1 && book.trades()[0].restingOrderId == 2 && book.trades()[0].price == 105 && book.trades()[0].quantity == 8);
+        CHECK(book.bestBid() == 106);
+        CHECK(book.bestAsk() == std::nullopt);
+        CHECK(book.frontOrder(Side::Buy, 106) == 1);
+        CHECK(book.orderCount() == 1);
+        CHECK(book.addLimit({3, Side::Sell, 106, 2}));
+        CHECK(book.trades().size() == 2);
+        CHECK(book.trades()[1].incomingOrderId == 3 && book.trades()[1].restingOrderId == 1 && book.trades()[1].price == 106 && book.trades()[1].quantity == 2);
+        CHECK(book.bestBid() == std::nullopt);
+        CHECK(book.bestAsk() == std::nullopt);
+        CHECK(book.orderCount() == 0);
+        CHECK(book.debugCheck());
+    }
+
+    // 12.g Replacing a partially filled order restarts it as a fresh order.
+    {
+        OrderBook book;
+        CHECK(book.addLimit({1, Side::Buy, 100, 10}));
+        CHECK(book.addLimit({2, Side::Sell, 100, 3}));
+        CHECK(book.trades().size() == 1);
+        CHECK(book.trades()[0].incomingOrderId == 2 && book.trades()[0].restingOrderId == 1 && book.trades()[0].price == 100 && book.trades()[0].quantity == 3);
+        CHECK(book.bestBid() == 100);
+        CHECK(book.replace(1, 100, 8));
+        CHECK(book.trades().size() == 1);
+        CHECK(book.orderCount() == 1);
+        CHECK(book.frontOrder(Side::Sell, 100) == std::nullopt);
+        CHECK(book.bestBid() == 100);
+        CHECK(book.addLimit({3, Side::Sell, 100, 8}));
+        CHECK(book.bestBid() == std::nullopt);
+        CHECK(book.orderCount() == 0);
+        CHECK(book.trades().size() == 2);
+        CHECK(book.debugCheck());
+    }
+
     return true;
 }
 

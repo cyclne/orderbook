@@ -20,13 +20,12 @@ C++17 limit order book and matching engine for a single instrument: price-time-p
 - Depth snapshot
 
 ## Quality
-- 14 unit test cases (add/cancel, matching, partial fills, FIFO, price improvement)
-- Trace comparison (limit orders) vs `NaiveBook`, including trades and full book snapshot
-- 1,000-op randomized differential test vs `NaiveBook` (265 trades, seed 42)
+- 20 unit test cases (add/cancel, matching, partial fills, FIFO, price improvement, market orders)
+- Full 10-order trace comparison vs `NaiveBook`, including market order id7 (6 trades, 24 qty)
+- 1,000-op randomized differential test vs `NaiveBook` (529 trades, seed 42), limit + market orders
 - Invariant checker `debugCheck()` after every operation
 - ASan/UBSan clean
 - GitHub Actions CI: CMake build + test run
-- 20 unit test cases; trace comparison now covers the full 10-order trace including market order id7 (6 trades, 24 qty); randomized test 529 trades, seed 42
 
 ## Build and run
 

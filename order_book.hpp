@@ -222,6 +222,14 @@ public:
         return true;
     }
 
+    bool replace(OrderId id, Price newPrice, Quantity newQuantity) {
+        if (newQuantity == 0 || lookup_.count(id) == 0) return false;
+        Side side = lookup_.find(id)->second.side;
+        if (!cancel(id)) return false;
+        if (addLimit({id, side, newPrice, newQuantity, 0})) return true;
+        return false;
+    }
+
     bool debugCheck() const {
         if (!bids_.empty() && !asks_.empty() &&
             !(bids_.begin()->first < asks_.begin()->first)) return false;
