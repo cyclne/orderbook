@@ -83,6 +83,18 @@ public:
         return true;
     }
 
+    bool replace(OrderId id, Price newPrice, Quantity newQuantity) {
+        if (newQuantity == 0) return false;
+        for (std::size_t i = 0; i < orders_.size(); ++i) {
+            if (orders_[i].id == id) {
+                const Side side = orders_[i].side;
+                orders_.erase(orders_.begin() + static_cast<std::ptrdiff_t>(i));
+                return addLimit({id, side, newPrice, newQuantity});
+            }
+        }
+        return false;
+    }
+
     bool cancel(OrderId id) {
         for (std::size_t i = 0; i < orders_.size(); ++i) {
             if (orders_[i].id == id) {

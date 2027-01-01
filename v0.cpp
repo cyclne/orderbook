@@ -380,6 +380,21 @@ bool runTests() {
         CHECK(book.debugCheck());
     }
 
+    // 12h. Replace a resting ask: sell-side crossing replace fills against the bid.
+    {
+        OrderBook book;
+        CHECK(book.addLimit({2, Side::Buy, 100, 10}));
+        CHECK(book.addLimit({1, Side::Sell, 105, 8}));
+        CHECK(book.replace(1, 100, 4));
+        CHECK(book.trades().size() == 1);
+        CHECK((book.trades()[0] == Trade{1, 1, 2, 100, 4}));
+        CHECK(book.bestBid() == 100);
+        CHECK(!book.bestAsk().has_value());
+        CHECK(book.frontOrder(Side::Buy, 100) == 2);
+        CHECK(book.orderCount() == 1);
+        CHECK(book.debugCheck());
+    }
+
     return true;
 }
 
@@ -482,8 +497,8 @@ bool runDifferentialTest() {
     for (int step = 0; step < steps; ++step) {
         const unsigned op = rng() % 100;
 
-        if (op < 50) {  // limit order
-            const OrderId id = static_cast<OrderId>(1 + rng() % 200);
+        if (op < 40) {  // limit order
+            const OrderId id = static_cast<OrderId>(1 + rng() % 60);
             const Side side = (rng() % 2 == 0) ? Side::Buy : Side::Sell;
             const Price price = static_cast<Price>(95 + rng() % 16);
             const Quantity qty = static_cast<Quantity>(rng() % 11);
@@ -499,8 +514,8 @@ bool runDifferentialTest() {
                           << " real=" << a << " naive=" << b << "\n";
                 return false;
             }
-        } else if (op < 75) {  // market order
-            const OrderId id = static_cast<OrderId>(1 + rng() % 200);
+        } else if (op < 60) {  // market order
+            const OrderId id = static_cast<OrderId>(1 + rng() % 60);
             const Side side = (rng() % 2 == 0) ? Side::Buy : Side::Sell;
             const Quantity qty = static_cast<Quantity>(rng() % 11);
 
@@ -514,8 +529,22 @@ bool runDifferentialTest() {
                           << " real=" << a << " naive=" << b << "\n";
                 return false;
             }
+        } else if (op < 80) {  // replace
+            const OrderId id = static_cast<OrderId>(1 + rng() % 60);
+            const Price price = static_cast<Price>(95 + rng() % 16);
+            const Quantity qty = static_cast<Quantity>(rng() % 11);
+
+            const bool a = real.replace(id, price, qty);
+            const bool b = naive.replace(id, price, qty);
+            if (a != b) {
+                std::cerr << "replace result mismatch seed=" << seed
+                          << " step=" << step << " id=" << id
+                          << " price=" << price << " qty=" << qty
+                          << " real=" << a << " naive=" << b << "\n";
+                return false;
+            }
         } else {  // cancel
-            const OrderId id = static_cast<OrderId>(1 + rng() % 220);
+            const OrderId id = static_cast<OrderId>(1 + rng() % 80);
             const bool a = real.cancel(id);
             const bool b = naive.cancel(id);
             if (a != b) {
@@ -525,6 +554,7 @@ bool runDifferentialTest() {
                 return false;
             }
         }
+
         if (!real.debugCheck()) {
             std::cerr << "invariant failure seed=" << seed
                       << " step=" << step << "\n";
