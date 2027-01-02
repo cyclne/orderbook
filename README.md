@@ -33,3 +33,24 @@ C++17 limit order book and matching engine for a single instrument: price-time-p
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 ./build/v0
+```
+
+## API example
+
+```cpp
+#include "order_book.hpp"
+
+int main() {
+    OrderBook book;
+    book.addLimit({1, Side::Buy, 100, 10});   // rests
+    book.addLimit({2, Side::Sell, 105, 8});   // rests
+    book.addMarket(3, Side::Sell, 3);         // trades 3 @100 against id1
+    book.replace(2, 104, 5);                  // cancel id2, fresh ask 104 x5
+    book.cancel(1);                           // cancel remaining bid
+
+    book.print(std::cout);
+    for (const Trade& t : book.trades()) {
+        std::cout << t.id << ": " << t.quantity << " @ " << t.price << "\n";
+    }
+}
+```
